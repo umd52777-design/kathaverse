@@ -1,0 +1,134 @@
+{
+  "entities": {
+    "Story": {
+      "title": "Story",
+      "description": "A customizable AI roleplay story thread owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the story owner."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short display title of the roleplay story (1-80 chars)."
+        },
+        "genre": {
+          "type": "string",
+          "enum": ["SCHOOL_LOVE", "ROMANCE", "SLICE_OF_LIFE", "FANTASY", "MYSTERY", "SCI_FI", "ROYAL", "CUSTOM"],
+          "description": "Genre classification for filtering and visual styling."
+        },
+        "coverKey": {
+          "type": "string",
+          "enum": ["ROYAL", "CYBER", "MYSTERY", "HERO", "GRAD_AMBER", "GRAD_ROSE", "GRAD_TEAL", "GRAD_INDIGO"],
+          "description": "Bundled artwork or gradient cover identifier."
+        },
+        "characterName": {
+          "type": "string",
+          "description": "Name of the AI roleplay character (1-50 chars)."
+        },
+        "userRole": {
+          "type": "string",
+          "description": "Role or character name played by the user (1-50 chars)."
+        },
+        "setting": {
+          "type": "string",
+          "description": "Story world, scenario, and background plot context (0-1200 chars)."
+        },
+        "aiInstructions": {
+          "type": "string",
+          "description": "Custom rules telling the AI how to respond in character (0-1200 chars)."
+        },
+        "language": {
+          "type": "string",
+          "enum": ["HINGLISH", "HINDI", "ENGLISH", "AUTO"],
+          "description": "Preferred reply language for the AI character."
+        },
+        "mood": {
+          "type": "string",
+          "enum": ["DRAMATIC", "ROMANTIC", "FUNNY", "SUSPENSE", "COZY", "ACTION"],
+          "description": "Tone preset guiding the AI roleplay responses."
+        },
+        "lastMessagePreview": {
+          "type": "string",
+          "description": "Short preview snippet of the latest message (0-200 chars)."
+        },
+        "messageCount": {
+          "type": "integer",
+          "description": "Total number of saved messages in this story."
+        },
+        "pinned": {
+          "type": "boolean",
+          "description": "Whether the story is pinned to the top of the user library."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "title",
+        "genre",
+        "coverKey",
+        "characterName",
+        "userRole",
+        "setting",
+        "aiInstructions",
+        "language",
+        "mood",
+        "lastMessagePreview",
+        "messageCount",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A single roleplay chat message or director note inside a story thread.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the message owner."
+        },
+        "storyId": {
+          "type": "string",
+          "description": "Parent story document ID."
+        },
+        "sender": {
+          "type": "string",
+          "enum": ["USER", "AI", "DIRECTOR"],
+          "description": "Who authored the entry: user character, AI character, or scene director twist."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message dialogue, narration (*actions*), or director note (1-4000 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "storyId", "sender", "text", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/stories/{storyId}": {
+      "schema": { "$ref": "#/entities/Story" },
+      "description": "Private collection of custom AI roleplay stories belonging to the authenticated user."
+    },
+    "/users/{userId}/stories/{storyId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Ordered message log and scene director notes for a specific roleplay story."
+    }
+  }
+}

@@ -1,0 +1,159 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidGenre(genre) {
+      return genre in ['SCHOOL_LOVE', 'ROMANCE', 'SLICE_OF_LIFE', 'FANTASY', 'MYSTERY', 'SCI_FI', 'ROYAL', 'CUSTOM'];
+    }
+
+    function isValidCoverKey(coverKey) {
+      return coverKey in ['ROYAL', 'CYBER', 'MYSTERY', 'HERO', 'GRAD_AMBER', 'GRAD_ROSE', 'GRAD_TEAL', 'GRAD_INDIGO'];
+    }
+
+    function isValidLanguage(language) {
+      return language in ['HINGLISH', 'HINDI', 'ENGLISH', 'AUTO'];
+    }
+
+    function isValidMood(mood) {
+      return mood in ['DRAMATIC', 'ROMANTIC', 'FUNNY', 'SUSPENSE', 'COZY', 'ACTION'];
+    }
+
+    function isValidStory(data, userId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 80 &&
+             isValidGenre(data.genre) &&
+             isValidCoverKey(data.coverKey) &&
+             data.characterName is string &&
+             data.characterName.size() >= 1 &&
+             data.characterName.size() <= 50 &&
+             data.userRole is string &&
+             data.userRole.size() >= 1 &&
+             data.userRole.size() <= 50 &&
+             data.setting is string &&
+             data.setting.size() <= 1200 &&
+             data.aiInstructions is string &&
+             data.aiInstructions.size() <= 1200 &&
+             isValidLanguage(data.language) &&
+             isValidMood(data.mood) &&
+             data.lastMessagePreview is string &&
+             data.lastMessagePreview.size() <= 200 &&
+             data.messageCount is int &&
+             data.messageCount >= 0 &&
+             data.messageCount <= 100000 &&
+             data.pinned is bool &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidMessage(data, userId, storyId) {
+      return data.userId is string &&
+             data.userId == userId &&
+             data.storyId is string &&
+             data.storyId == storyId &&
+             data.sender in ['USER', 'AI', 'DIRECTOR'] &&
+             data.text is string &&
+             data.text.size() >= 1 &&
+             data.text.size() <= 4000 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time;
+    }
+
+    match /users/{userId}/stories/{storyId} {
+      allow list: if isOwner(userId);
+      allow get: if isOwner(userId) && isValidId(storyId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(storyId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'title', 'genre', 'coverKey', 'characterName',
+                         'userRole', 'setting', 'aiInstructions', 'language',
+                         'mood', 'lastMessagePreview', 'messageCount', 'pinned',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'title', 'genre', 'coverKey', 'characterName',
+                         'userRole', 'setting', 'aiInstructions', 'language',
+                         'mood', 'lastMessagePreview', 'messageCount', 'pinned',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidStory(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(storyId) &&
+                       isValidStory(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action: Edit story world, character, and AI rules
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'title', 'genre', 'coverKey', 'characterName', 'userRole',
+                           'setting', 'aiInstructions', 'language', 'mood', 'pinned', 'updatedAt'
+                         ]) ||
+                         // Action: Update chat preview / message count
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'lastMessagePreview', 'messageCount', 'updatedAt'
+                         ]) ||
+                         // Action: Toggle pin
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'pinned', 'updatedAt'
+                         ])
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(storyId);
+
+      match /messages/{messageId} {
+        allow list: if isOwner(userId) && isValidId(storyId);
+        allow get: if isOwner(userId) && isValidId(storyId) && isValidId(messageId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(storyId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll(['userId', 'storyId', 'sender', 'text', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'storyId', 'sender', 'text', 'createdAt']) &&
+                         isValidMessage(incoming(), userId, storyId) &&
+                         existsAfter(/databases/$(database)/documents/users/$(userId)/stories/$(storyId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(storyId) &&
+                         isValidId(messageId) &&
+                         isValidMessage(incoming(), userId, storyId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().storyId == existing().storyId &&
+                         incoming().sender == existing().sender &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text']);
+
+        allow delete: if isOwner(userId) && isValidId(storyId) && isValidId(messageId);
+      }
+    }
+  }
+}

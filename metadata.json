@@ -1,0 +1,6 @@
+{
+  "name": "KathaVerse",
+  "description": "AI roleplay chatting app with multiple custom story sections where you shape the plot and AI replies in character.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
