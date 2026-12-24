@@ -114,8 +114,9 @@ fun StoryCoverArt(
         val request = remember(context, drawableRes) {
             ImageRequest.Builder(context)
                 .data(drawableRes)
+                .size(640)
                 .crossfade(false)
-                .precision(Precision.EXACT)
+                .precision(Precision.INEXACT)
                 .build()
         }
         AsyncImage(

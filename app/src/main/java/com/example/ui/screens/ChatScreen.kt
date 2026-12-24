@@ -157,10 +157,12 @@ fun ChatScreen(
         imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
         val window = context.findActivity()?.window
         val prevSoftInputMode = window?.attributes?.softInputMode
-        window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+        runCatching {
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+        }
         onDispose {
             if (window != null && prevSoftInputMode != null) {
-                window.setSoftInputMode(prevSoftInputMode)
+                runCatching { window.setSoftInputMode(prevSoftInputMode) }
             }
         }
     }
@@ -243,23 +245,29 @@ fun ChatScreen(
         }
         if (!hasRestoredScroll) {
             val savedPos = sessionPrefs.loadScrollPosition(userId, storyId)
-            if (savedPos != null && savedPos.first < total) {
-                listState.scrollToItem(savedPos.first, savedPos.second)
+            val safeIndex = if (savedPos != null && savedPos.first in 0 until total) {
+                savedPos.first
             } else {
-                listState.scrollToItem(total - 1)
+                (total - 1).coerceAtLeast(0)
             }
+            val safeOffset = if (savedPos != null && savedPos.first == safeIndex) {
+                savedPos.second.coerceAtLeast(0)
+            } else {
+                0
+            }
+            runCatching { listState.scrollToItem(safeIndex, safeOffset) }
             hasRestoredScroll = true
             lastObservedCount = displayMessages.size
         } else if (displayMessages.size > lastObservedCount) {
-            listState.animateScrollToItem(total - 1)
+            runCatching { listState.animateScrollToItem((total - 1).coerceAtLeast(0)) }
             lastObservedCount = displayMessages.size
         }
     }
     LaunchedEffect(streamingText.length / 48) {
         if (hasRestoredScroll && isGenerating && streamingText.isNotEmpty()) {
-            val total = displayMessages.size + 1
+            val total = listState.layoutInfo.totalItemsCount
             if (total > 0) {
-                listState.scrollToItem(total - 1)
+                runCatching { listState.scrollToItem(total - 1) }
             }
         }
     }
@@ -874,7 +882,10 @@ private fun ChatComposer(
                                     .testTag("refresh_suggestions_chip"),
                             )
                         }
-                        items(quickChoices, key = { it }) { choice ->
+                        itemsIndexed(
+                            items = quickChoices,
+                            key = { idx, choice -> "chip_${idx}_${choice.hashCode()}" },
+                        ) { _, choice ->
                             SuggestionChip(
                                 onClick = { onQuickChoiceClick(choice) },
                                 label = {

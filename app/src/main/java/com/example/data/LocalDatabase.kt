@@ -94,6 +94,9 @@ interface StoryDao {
     @Query("SELECT * FROM chat_messages WHERE storyId = :storyId ORDER BY createdAtMs ASC, id ASC")
     fun observeMessages(storyId: String): Flow<List<ChatMessageEntity>>
 
+    @Query("SELECT EXISTS(SELECT 1 FROM stories WHERE id = :storyId)")
+    suspend fun storyExists(storyId: String): Boolean
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStory(story: StoryEntity)
 

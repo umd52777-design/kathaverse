@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -9,10 +10,12 @@ import kotlinx.coroutines.withContext
 import java.util.UUID
 
 class StoryRepository(
-    private val dao: StoryDao,
+    private val database: KathaVerseDatabase,
 ) {
+    private val dao: StoryDao = database.storyDao()
+
     constructor(context: Context) : this(
-        KathaVerseDatabase.getInstance(context.applicationContext).storyDao()
+        KathaVerseDatabase.getInstance(context.applicationContext)
     )
 
     fun observeStories(userId: String = LOCAL_USER_ID): Flow<List<Story>> =
@@ -41,38 +44,40 @@ class StoryRepository(
             val preview = opening.take(MAX_PREVIEW_LEN)
             val initialCount = if (opening.isNotEmpty()) 1L else 0L
 
-            dao.insertStory(
-                StoryEntity(
-                    id = storyId,
-                    userId = LOCAL_USER_ID,
-                    title = title,
-                    genre = draft.genre.name,
-                    coverKey = draft.coverKey.name,
-                    characterName = charName,
-                    userRole = userRole,
-                    setting = setting,
-                    aiInstructions = instructions,
-                    language = draft.language.name,
-                    mood = draft.mood.name,
-                    lastMessagePreview = preview,
-                    messageCount = initialCount,
-                    pinned = false,
-                    createdAtMs = now,
-                    updatedAtMs = now,
-                )
-            )
-
-            if (opening.isNotEmpty()) {
-                dao.insertMessage(
-                    ChatMessageEntity(
-                        id = UUID.randomUUID().toString(),
+            database.withTransaction {
+                dao.insertStory(
+                    StoryEntity(
+                        id = storyId,
                         userId = LOCAL_USER_ID,
-                        storyId = storyId,
-                        sender = MessageSender.AI.name,
-                        text = opening,
+                        title = title,
+                        genre = draft.genre.name,
+                        coverKey = draft.coverKey.name,
+                        characterName = charName,
+                        userRole = userRole,
+                        setting = setting,
+                        aiInstructions = instructions,
+                        language = draft.language.name,
+                        mood = draft.mood.name,
+                        lastMessagePreview = preview,
+                        messageCount = initialCount,
+                        pinned = false,
                         createdAtMs = now,
+                        updatedAtMs = now,
                     )
                 )
+
+                if (opening.isNotEmpty()) {
+                    dao.insertMessage(
+                        ChatMessageEntity(
+                            id = UUID.randomUUID().toString(),
+                            userId = LOCAL_USER_ID,
+                            storyId = storyId,
+                            sender = MessageSender.AI.name,
+                            text = opening,
+                            createdAtMs = now,
+                        )
+                    )
+                }
             }
             Result.success(storyId)
         } catch (e: CancellationException) {
@@ -154,22 +159,29 @@ class StoryRepository(
             val now = System.currentTimeMillis()
             val messageId = UUID.randomUUID().toString()
 
-            dao.insertMessage(
-                ChatMessageEntity(
-                    id = messageId,
-                    userId = LOCAL_USER_ID,
-                    storyId = storyId,
-                    sender = sender.name,
-                    text = cleanText,
-                    createdAtMs = now,
+            val saved = database.withTransaction {
+                if (!dao.storyExists(storyId)) return@withTransaction false
+                dao.insertMessage(
+                    ChatMessageEntity(
+                        id = messageId,
+                        userId = LOCAL_USER_ID,
+                        storyId = storyId,
+                        sender = sender.name,
+                        text = cleanText,
+                        createdAtMs = now,
+                    )
                 )
-            )
-            dao.updatePreview(
-                storyId = storyId,
-                preview = cleanText.take(MAX_PREVIEW_LEN),
-                count = newCount.coerceIn(0L, 100_000L),
-                updatedAtMs = now,
-            )
+                dao.updatePreview(
+                    storyId = storyId,
+                    preview = cleanText.take(MAX_PREVIEW_LEN),
+                    count = newCount.coerceIn(0L, 100_000L),
+                    updatedAtMs = now,
+                )
+                true
+            }
+            if (!saved) {
+                return@withContext Result.failure(IllegalStateException("Story is no longer available."))
+            }
             Result.success(messageId)
         } catch (e: CancellationException) {
             throw e
@@ -194,8 +206,10 @@ class StoryRepository(
 
     suspend fun deleteStory(storyId: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            dao.deleteMessagesForStory(storyId)
-            dao.deleteStoryById(storyId)
+            database.withTransaction {
+                dao.deleteMessagesForStory(storyId)
+                dao.deleteStoryById(storyId)
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -206,13 +220,15 @@ class StoryRepository(
 
     suspend fun clearMessages(storyId: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            dao.deleteMessagesForStory(storyId)
-            dao.updatePreview(
-                storyId = storyId,
-                preview = "",
-                count = 0L,
-                updatedAtMs = System.currentTimeMillis(),
-            )
+            database.withTransaction {
+                dao.deleteMessagesForStory(storyId)
+                dao.updatePreview(
+                    storyId = storyId,
+                    preview = "",
+                    count = 0L,
+                    updatedAtMs = System.currentTimeMillis(),
+                )
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
