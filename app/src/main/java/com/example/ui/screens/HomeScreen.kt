@@ -1086,18 +1086,30 @@ private fun VerticalPosterCard(
                 )
             }
             Column(
+                verticalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
+                    .fillMaxWidth()
                     .padding(12.dp),
             ) {
-                Text(
-                    text = template.characterName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.90f),
+                    shape = RoundedCornerShape(8.dp),
+                ) {
+                    Text(
+                        text = template.characterName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
                 Text(
                     text = template.title,
                     style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
                     color = Color.White,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

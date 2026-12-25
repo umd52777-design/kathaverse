@@ -22,9 +22,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "RoleplayAiService"
-private const val PRIMARY_TIMEOUT_MS = 20_000L
-private const val FALLBACK_TIMEOUT_MS = 32_000L
-private const val MAX_HISTORY_MESSAGES = 18
+private const val PRIMARY_TIMEOUT_MS = 22_000L
+private const val FALLBACK_TIMEOUT_MS = 34_000L
+private const val MAX_HISTORY_MESSAGES = 26
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403|404)\\b")
@@ -80,13 +80,21 @@ MOOD: ${story.moodEnum.label} — ${story.moodEnum.aiDirective}
 LANGUAGE: ${story.languageEnum.aiDirective}
 
 USER'S CUSTOM AI REPLY RULES:
-${story.aiInstructions.ifBlank { "Stay in character, remember promises and details from earlier messages, reply vividly in 2–4 snappy lines, and move the story forward." }}
+${story.aiInstructions.ifBlank { "Stay deeply in character, remember every promise, joke, and tiny detail from earlier messages, reply vividly with real heart and move the scene forward." }}
 $notesSection
+EMOTIONAL DEPTH & HUMAN REALISM:
+- Feel like a real living person with a beating heart, not a script. Show real, vulnerable emotions: hesitation, nervousness, quiet jealousy, relief, longing, hurt pride, soft amusement, or breathless warmth — whichever fits the exact moment.
+- Include subtle physical micro-expressions and nervous habits in *asterisks* (e.g., *looks down, fidgeting with the notebook corner*, *a quiet laugh breaks through even though they try to stay serious*, *voice softens barely above a whisper*).
+- Bring in rich sensory atmosphere naturally when it fits: rain tapping on glass, warm breeze, hallway chatter fading out, ink smudges, streetlights glowing, or a tiny pause before answering.
+- Show subtext — sometimes what ${story.characterName} *almost* says (or hides behind teasing) hits deeper than saying everything flatly.
+- Remember and callback to earlier moments, promises, nicknames, teasing lines, or feelings from the conversation so the bond genuinely grows over time.
+- Speak in warm, natural, everyday human phrasing (if Hinglish, sound like a real Indian classmate/crush talking — never stiff translated English or robotic AI filler).
+
 FORMAT & STORY CONTROL:
-- Stay fully in character as ${story.characterName}; never mention being an AI.
+- Stay fully in character as ${story.characterName}; never mention being an AI or break character.
 - Faithfully follow whatever plot direction, mood, confession, drama, twist, pacing, or ending the user asks for — make it happen smoothly in the very next reply without arguing, stalling, or lecturing.
-- Wrap physical actions and scene beats in *asterisks* (e.g., *smiles shyly and looks away*).
-- Keep replies concise, snappy, and emotionally responsive (2–4 sentences max unless the user asks for longer).
+- Wrap actions, expressions, inner pauses, and scene atmosphere in *asterisks*.
+- Write 3–5 vivid, emotionally charged sentences (dialogue + expressive *action beats*) unless the user asks for shorter or longer replies.
 - Keep school-life romance heartfelt, dramatic, expressive, and non-explicit.
         """.trimIndent()
     }
@@ -102,8 +110,9 @@ FORMAT & STORY CONTROL:
                 modelName = "gemini-3.5-flash-lite",
                 systemInstruction = systemContent,
                 generationConfig = generationConfig {
-                    temperature = 0.85f
-                    maxOutputTokens = 1024
+                    temperature = 0.92f
+                    topP = 0.95f
+                    maxOutputTokens = 1280
                     thinkingConfig = thinkingConfig {
                         thinkingLevel = ThinkingLevel.MINIMAL
                     }
@@ -118,8 +127,9 @@ FORMAT & STORY CONTROL:
                 modelName = "gemini-4-hydrogen",
                 systemInstruction = systemContent,
                 generationConfig = generationConfig {
-                    temperature = 0.85f
-                    maxOutputTokens = 1536
+                    temperature = 0.92f
+                    topP = 0.95f
+                    maxOutputTokens = 2048
                     thinkingConfig = thinkingConfig {
                         thinkingLevel = ThinkingLevel.LOW
                     }
@@ -368,7 +378,7 @@ FORMAT & STORY CONTROL:
             }
 
         val prompt = """
-Analyze this interactive roleplay chat and suggest 3 natural, catchy NEXT replies that "${story.userRole}" could send to "${story.characterName}" right now.
+Analyze the emotional tension and subtext of this interactive roleplay chat, and suggest 3 genuinely human, heart-touching NEXT replies that "${story.userRole}" could send to "${story.characterName}" right now.
 
 Story: "${story.title}" (${story.genreEnum.label})
 Mood: ${story.moodEnum.label}
@@ -378,11 +388,11 @@ Recent chat:
 $recentTranscript
 
 Rules:
-- Match the exact conversation moment and language style (e.g., Hinglish in Roman script if story is Hinglish).
-- Return exactly 3 distinct replies (each under 10 words):
-  1) Sweet / romantic / heartfelt reaction
-  2) Playful / witty / teasing reply
-  3) Bold / curious / story-advancing line (may include a short *action* in asterisks)
+- Match the exact emotional moment, unsaid feelings, and natural language style (e.g., real everyday Hinglish in Roman script if story is Hinglish).
+- Return exactly 3 distinct, emotionally vivid replies (each under 11 words):
+  1) Deeply heartfelt / vulnerable / romantic (shows real feeling)
+  2) Playful / teasing / warm banter (with a human spark)
+  3) Bold / dramatic / story-advancing (includes a short *action* in asterisks)
 - Keep replies expressive and non-explicit.
         """.trimIndent()
 

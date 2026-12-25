@@ -403,10 +403,12 @@ class ChatViewModel(
         val raw = cause?.localizedMessage?.takeIf { it.isNotBlank() }
             ?: e.localizedMessage?.takeIf { it.isNotBlank() }
             ?: "Unable to get an AI reply right now."
-        return if (raw.contains("Something unexpected happened", ignoreCase = true)) {
-            "Network or AI hiccup. Please tap Retry."
-        } else {
-            raw
+        return when {
+            raw.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
+                "Firebase config missing in this APK. Please rebuild after adding app/google-services.json."
+            raw.contains("Something unexpected happened", ignoreCase = true) ->
+                "Network or AI hiccup. Please tap Retry."
+            else -> raw
         }
     }
 
