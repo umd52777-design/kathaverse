@@ -406,6 +406,8 @@ class ChatViewModel(
         return when {
             raw.contains("Default FirebaseApp is not initialized", ignoreCase = true) ->
                 "Firebase config missing in this APK. Please rebuild after adding app/google-services.json."
+            raw.contains("App Check", ignoreCase = true) ->
+                "App verification failed on this build. Please install the latest updated APK."
             raw.contains("Something unexpected happened", ignoreCase = true) ->
                 "Network or AI hiccup. Please tap Retry."
             else -> raw
