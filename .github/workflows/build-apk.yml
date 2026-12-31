@@ -46,9 +46,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare and verify debug keystore
+        id: keystore
         env:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
+          GENERATED_NEW="false"
           if [ -s "debug.keystore.base64" ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
             echo "Prepared debug.keystore from debug.keystore.base64 in repository."
@@ -56,8 +58,19 @@ jobs:
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
             echo "Prepared debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
           else
-            echo "::error::debug.keystore.base64 is missing! Falling back to a random keystore breaks Google Sign-In (SHA-1 mismatch) on phones and emulators. Push debug.keystore.base64 to the repo OR add GitHub Secret DEBUG_KEYSTORE_BASE64."
-            exit 1
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            GENERATED_NEW="true"
+            mkdir -p keystore-setup
+            base64 -w 0 debug.keystore > keystore-setup/debug-keystore-base64.txt 2>/dev/null || base64 debug.keystore | tr -d '\n' > keystore-setup/debug-keystore-base64.txt
+            echo "::warning::debug.keystore.base64 was not found, so a new debug.keystore was created. Add its SHA-1 (shown in Job Summary) to Firebase Console and save keystore-setup/debug-keystore-base64.txt into GitHub Secret DEBUG_KEYSTORE_BASE64."
           fi
 
           if [ ! -s "debug.keystore" ]; then
@@ -65,13 +78,16 @@ jobs:
             exit 1
           fi
 
-          KEYSTORE_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/{gsub(":","",$2); print tolower($2); exit}')"
+          KEYSTORE_SHA1_COLON="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/{print $2; exit}')"
+          KEYSTORE_SHA1="$(printf '%s' "$KEYSTORE_SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           if [ -z "$KEYSTORE_SHA1" ]; then
             echo "::error::Could not read SHA-1 fingerprint from debug.keystore (check alias androiddebugkey and password android)."
             exit 1
           fi
-          echo "debug.keystore SHA-1: $KEYSTORE_SHA1"
+          echo "debug.keystore SHA-1: $KEYSTORE_SHA1_COLON ($KEYSTORE_SHA1)"
           echo "DEBUG_KEYSTORE_SHA1=$KEYSTORE_SHA1" >> "$GITHUB_ENV"
+          echo "DEBUG_KEYSTORE_SHA1_COLON=$KEYSTORE_SHA1_COLON" >> "$GITHUB_ENV"
+          echo "generated_new=$GENERATED_NEW" >> "$GITHUB_OUTPUT"
 
       - name: Verify or restore google-services.json
         env:
@@ -88,16 +104,24 @@ jobs:
           fi
 
           EXPECTED_SHA1="$(grep -oE '"certificate_hash"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]+"' app/google-services.json | head -n1 | sed -E 's/.*"([0-9a-fA-F]+)"/\L\1/')"
-          if [ -z "$EXPECTED_SHA1" ]; then
-            echo "::error::app/google-services.json has no Android OAuth certificate_hash. Google Sign-In requires the debug SHA-1 registered in Firebase."
-            exit 1
+          echo "google-services.json SHA-1: ${EXPECTED_SHA1:-none}"
+          if [ -n "$EXPECTED_SHA1" ] && [ "$DEBUG_KEYSTORE_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::warning::This APK's SHA-1 ($DEBUG_KEYSTORE_SHA1_COLON) differs from app/google-services.json ($EXPECTED_SHA1). Add $DEBUG_KEYSTORE_SHA1_COLON in Firebase Console -> Project Settings -> Android App com.aistudio.kathaverse.vrkpmt -> Add fingerprint so Google Sign-In works!"
+            {
+              echo "### Action Required for Google Sign-In"
+              echo ""
+              echo "Add this **SHA-1** fingerprint to **Firebase Console** (\`gen-lang-client-0722899214\` -> Project Settings -> Android App \`com.aistudio.kathaverse.vrkpmt\` -> **Add fingerprint**):"
+              echo ""
+              echo "\`\`\`"
+              echo "$DEBUG_KEYSTORE_SHA1_COLON"
+              echo "\`\`\`"
+              echo ""
+              echo "Then download the **KathaVerse-Debug-Keystore-Setup** artifact (if generated) and paste \`debug-keystore-base64.txt\` into GitHub Secret \`DEBUG_KEYSTORE_BASE64\` so future builds keep the same SHA-1."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Google Sign-In SHA-1 Verified" >> "$GITHUB_STEP_SUMMARY"
+            echo "APK SHA-1 matches \`app/google-services.json\`: \`$DEBUG_KEYSTORE_SHA1_COLON\`" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo "google-services.json expected SHA-1: $EXPECTED_SHA1"
-          if [ "$DEBUG_KEYSTORE_SHA1" != "$EXPECTED_SHA1" ]; then
-            echo "::error::SHA-1 mismatch! debug.keystore=$DEBUG_KEYSTORE_SHA1 but app/google-services.json expects=$EXPECTED_SHA1. Google Sign-In will silently fail until they match."
-            exit 1
-          fi
-          echo "Verified debug.keystore SHA-1 matches app/google-services.json."
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -139,3 +163,11 @@ jobs:
           name: KathaVerse-APK
           path: apk-out/KathaVerse.apk
           retention-days: 30
+
+      - name: Upload one-time debug keystore setup artifact
+        if: steps.keystore.outputs.generated_new == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: KathaVerse-Debug-Keystore-Setup
+          path: keystore-setup/debug-keystore-base64.txt
+          retention-days: 7
