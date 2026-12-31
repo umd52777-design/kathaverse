@@ -45,25 +45,33 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Prepare debug keystore
+      - name: Prepare and verify debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
-          if [ -f "debug.keystore.base64" ]; then
-            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
-          fi
-          if [ ! -s "debug.keystore" ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US"
-            echo "Generated fallback debug.keystore"
+          if [ -s "debug.keystore.base64" ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
+            echo "Prepared debug.keystore from debug.keystore.base64 in repository."
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+            echo "Prepared debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
           else
-            echo "Prepared debug.keystore from debug.keystore.base64"
+            echo "::error::debug.keystore.base64 is missing! Falling back to a random keystore breaks Google Sign-In (SHA-1 mismatch) on phones and emulators. Push debug.keystore.base64 to the repo OR add GitHub Secret DEBUG_KEYSTORE_BASE64."
+            exit 1
           fi
+
+          if [ ! -s "debug.keystore" ]; then
+            echo "::error::Decoded debug.keystore is empty or corrupted."
+            exit 1
+          fi
+
+          KEYSTORE_SHA1="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/{gsub(":","",$2); print tolower($2); exit}')"
+          if [ -z "$KEYSTORE_SHA1" ]; then
+            echo "::error::Could not read SHA-1 fingerprint from debug.keystore (check alias androiddebugkey and password android)."
+            exit 1
+          fi
+          echo "debug.keystore SHA-1: $KEYSTORE_SHA1"
+          echo "DEBUG_KEYSTORE_SHA1=$KEYSTORE_SHA1" >> "$GITHUB_ENV"
 
       - name: Verify or restore google-services.json
         env:
@@ -79,6 +87,18 @@ jobs:
             exit 1
           fi
 
+          EXPECTED_SHA1="$(grep -oE '"certificate_hash"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]+"' app/google-services.json | head -n1 | sed -E 's/.*"([0-9a-fA-F]+)"/\L\1/')"
+          if [ -z "$EXPECTED_SHA1" ]; then
+            echo "::error::app/google-services.json has no Android OAuth certificate_hash. Google Sign-In requires the debug SHA-1 registered in Firebase."
+            exit 1
+          fi
+          echo "google-services.json expected SHA-1: $EXPECTED_SHA1"
+          if [ "$DEBUG_KEYSTORE_SHA1" != "$EXPECTED_SHA1" ]; then
+            echo "::error::SHA-1 mismatch! debug.keystore=$DEBUG_KEYSTORE_SHA1 but app/google-services.json expects=$EXPECTED_SHA1. Google Sign-In will silently fail until they match."
+            exit 1
+          fi
+          echo "Verified debug.keystore SHA-1 matches app/google-services.json."
+
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
@@ -92,13 +112,26 @@ jobs:
             echo "::error::Firebase google_app_id resource was not generated! Check that app/google-services.json is valid and matches package com.aistudio.kathaverse.vrkpmt."
             exit 1
           fi
-          echo "Verified Firebase google_app_id is bundled in this APK."
+          if ! grep -q "default_web_client_id" "$GEN_VALUES"; then
+            echo "::error::Firebase default_web_client_id resource was not generated! Google Sign-In will fail. Ensure app/google-services.json includes the Web OAuth client (client_type: 3)."
+            exit 1
+          fi
+          echo "Verified google_app_id and default_web_client_id are bundled in this APK."
 
-      - name: Prepare APK artifact
+      - name: Prepare and verify APK artifact
         run: |
           mkdir -p apk-out
           cp app/build/outputs/apk/debug/app-debug.apk apk-out/KathaVerse.apk
           ls -lh apk-out/KathaVerse.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n1 || true)"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            APK_SHA1="$("$APKSIGNER" verify --print-certs apk-out/KathaVerse.apk | awk '/SHA-1 digest:/{print tolower($NF); exit}')"
+            echo "Built APK SHA-1: $APK_SHA1"
+            if [ -n "$APK_SHA1" ] && [ "$APK_SHA1" != "$DEBUG_KEYSTORE_SHA1" ]; then
+              echo "::error::Built APK SHA-1 ($APK_SHA1) does not match debug.keystore ($DEBUG_KEYSTORE_SHA1)!"
+              exit 1
+            fi
+          fi
 
       - name: Upload KathaVerse APK
         uses: actions/upload-artifact@v4

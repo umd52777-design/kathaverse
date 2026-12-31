@@ -44,6 +44,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 private val AuthBackdropBrush = Brush.verticalGradient(
@@ -65,13 +66,15 @@ fun AuthScreen(
 
     var isSigningIn by remember { mutableStateOf(false) }
     var userInitiatedSignIn by remember { mutableStateOf(false) }
+    var autoSignInJob by remember { mutableStateOf<Job?>(null) }
+    var consecutiveCancels by remember { mutableStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     // Wait briefly so the initial window surface finishes committing before calling Credential Manager IPC.
     LaunchedEffect(Unit) {
         delay(350L)
         if (!userInitiatedSignIn) {
-            attemptAutoSignIn(
+            autoSignInJob = attemptAutoSignIn(
                 context = context,
                 credentialManager = credentialManager,
                 scope = scope,
@@ -172,6 +175,8 @@ fun AuthScreen(
             Button(
                 onClick = {
                     userInitiatedSignIn = true
+                    autoSignInJob?.cancel()
+                    autoSignInJob = null
                     errorMessage = null
                     isSigningIn = true
                     onGoogleSignInClicked(
@@ -179,15 +184,22 @@ fun AuthScreen(
                         credentialManager = credentialManager,
                         scope = scope,
                         onAuthSuccess = {
+                            consecutiveCancels = 0
                             isSigningIn = false
                             onAuthSuccess()
                         },
                         onAuthError = { msg ->
+                            consecutiveCancels = 0
                             isSigningIn = false
                             errorMessage = msg
                         },
-                        onAuthCancelled = {
+                        onAuthCancelled = { rawDetail ->
+                            consecutiveCancels += 1
                             isSigningIn = false
+                            if (consecutiveCancels >= 2) {
+                                val detailSuffix = if (!rawDetail.isNullOrBlank()) " ($rawDetail)" else ""
+                                errorMessage = "Google Sign-In baar baar cancel ho raha hai$detailSuffix. Yeh usually APK SHA-1 / Firebase OAuth mismatch ya Play Services error se hota hai — naya verified APK install karke try karo."
+                            }
                         },
                     )
                 },
