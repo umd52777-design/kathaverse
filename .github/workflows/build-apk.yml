@@ -79,14 +79,17 @@ jobs:
           fi
 
           KEYSTORE_SHA1_COLON="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA1:/{print $2; exit}')"
+          KEYSTORE_SHA256_COLON="$(keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey 2>/dev/null | awk '/SHA256:/{print $2; exit}')"
           KEYSTORE_SHA1="$(printf '%s' "$KEYSTORE_SHA1_COLON" | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           if [ -z "$KEYSTORE_SHA1" ]; then
             echo "::error::Could not read SHA-1 fingerprint from debug.keystore (check alias androiddebugkey and password android)."
             exit 1
           fi
           echo "debug.keystore SHA-1: $KEYSTORE_SHA1_COLON ($KEYSTORE_SHA1)"
+          echo "debug.keystore SHA-256: $KEYSTORE_SHA256_COLON"
           echo "DEBUG_KEYSTORE_SHA1=$KEYSTORE_SHA1" >> "$GITHUB_ENV"
           echo "DEBUG_KEYSTORE_SHA1_COLON=$KEYSTORE_SHA1_COLON" >> "$GITHUB_ENV"
+          echo "DEBUG_KEYSTORE_SHA256_COLON=$KEYSTORE_SHA256_COLON" >> "$GITHUB_ENV"
           echo "generated_new=$GENERATED_NEW" >> "$GITHUB_OUTPUT"
 
       - name: Verify or restore google-services.json
@@ -106,21 +109,28 @@ jobs:
           EXPECTED_SHA1="$(grep -oE '"certificate_hash"[[:space:]]*:[[:space:]]*"[0-9a-fA-F]+"' app/google-services.json | head -n1 | sed -E 's/.*"([0-9a-fA-F]+)"/\L\1/')"
           echo "google-services.json SHA-1: ${EXPECTED_SHA1:-none}"
           if [ -n "$EXPECTED_SHA1" ] && [ "$DEBUG_KEYSTORE_SHA1" != "$EXPECTED_SHA1" ]; then
-            echo "::warning::This APK's SHA-1 ($DEBUG_KEYSTORE_SHA1_COLON) differs from app/google-services.json ($EXPECTED_SHA1). Add $DEBUG_KEYSTORE_SHA1_COLON in Firebase Console -> Project Settings -> Android App com.aistudio.kathaverse.vrkpmt -> Add fingerprint so Google Sign-In works!"
+            echo "::warning::This APK's SHA-1 ($DEBUG_KEYSTORE_SHA1_COLON) differs from app/google-services.json ($EXPECTED_SHA1). Add BOTH SHA-1 and SHA-256 in Firebase Console -> Project Settings -> Android App com.aistudio.kathaverse.vrkpmt -> Add fingerprint."
             {
-              echo "### Action Required for Google Sign-In"
+              echo "### Action Required for Google Sign-In & App Check"
               echo ""
-              echo "Add this **SHA-1** fingerprint to **Firebase Console** (\`gen-lang-client-0722899214\` -> Project Settings -> Android App \`com.aistudio.kathaverse.vrkpmt\` -> **Add fingerprint**):"
+              echo "Add **both** fingerprints to **Firebase Console** (\`gen-lang-client-0722899214\` -> Project Settings -> Android App \`com.aistudio.kathaverse.vrkpmt\` -> **Add fingerprint**):"
               echo ""
+              echo "**SHA-1:**"
               echo "\`\`\`"
               echo "$DEBUG_KEYSTORE_SHA1_COLON"
               echo "\`\`\`"
               echo ""
-              echo "Then download the **KathaVerse-Debug-Keystore-Setup** artifact (if generated) and paste \`debug-keystore-base64.txt\` into GitHub Secret \`DEBUG_KEYSTORE_BASE64\` so future builds keep the same SHA-1."
+              echo "**SHA-256:**"
+              echo "\`\`\`"
+              echo "$DEBUG_KEYSTORE_SHA256_COLON"
+              echo "\`\`\`"
+              echo ""
+              echo "Then download the **KathaVerse-Debug-Keystore-Setup** artifact (if generated) and paste \`debug-keystore-base64.txt\` into GitHub Secret \`DEBUG_KEYSTORE_BASE64\` so future builds keep the same fingerprints."
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "### Google Sign-In SHA-1 Verified" >> "$GITHUB_STEP_SUMMARY"
-            echo "APK SHA-1 matches \`app/google-services.json\`: \`$DEBUG_KEYSTORE_SHA1_COLON\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **SHA-1:** \`$DEBUG_KEYSTORE_SHA1_COLON\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "- **SHA-256:** \`$DEBUG_KEYSTORE_SHA256_COLON\`" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Make gradlew executable
