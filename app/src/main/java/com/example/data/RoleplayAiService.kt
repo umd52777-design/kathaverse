@@ -22,9 +22,13 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "RoleplayAiService"
-private const val PRIMARY_TIMEOUT_MS = 22_000L
-private const val FALLBACK_TIMEOUT_MS = 34_000L
-private const val MAX_HISTORY_MESSAGES = 26
+private const val FAST_PRIMARY_TIMEOUT_MS = 10_000L
+private const val DEEP_PRIMARY_TIMEOUT_MS = 15_000L
+private const val FALLBACK_TIMEOUT_MS = 18_000L
+private const val SUGGESTION_TIMEOUT_MS = 10_000L
+private const val MAX_HISTORY_MESSAGES = 12
+private const val MAX_SUGGESTION_HISTORY_MESSAGES = 5
+private const val MAX_SUGGESTION_MSG_CHARS = 220
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403|404)\\b")
@@ -52,16 +56,20 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 class RoleplayAiService {
 
     // Cache models by exact system instruction so consecutive turns avoid reconstruction.
-    private var cachedFastSystemText: String? = null
-    private var cachedFastModel: GenerativeModel? = null
-    private var cachedDeepSystemText: String? = null
-    private var cachedDeepModel: GenerativeModel? = null
+    @Volatile private var cachedFastSystemText: String? = null
+    @Volatile private var cachedFastModel: GenerativeModel? = null
+    @Volatile private var cachedDeepSystemText: String? = null
+    @Volatile private var cachedDeepModel: GenerativeModel? = null
 
-    private fun buildSystemInstructionText(story: Story, directorNotes: List<String>): String {
+    private fun buildSystemInstructionText(
+        story: Story,
+        directorNotes: List<String>,
+        fastMode: Boolean,
+    ): String {
         val notesSection = if (directorNotes.isNotEmpty()) {
             buildString {
-                appendLine("\nACTIVE STORY TWISTS / MEMORY NOTES (remember & follow strictly):")
-                directorNotes.takeLast(6).forEachIndexed { idx, note ->
+                appendLine("\nTWISTS / MEMORY (follow strictly):")
+                directorNotes.takeLast(5).forEachIndexed { idx, note ->
                     appendLine("${idx + 1}. $note")
                 }
             }
@@ -69,78 +77,75 @@ class RoleplayAiService {
             ""
         }
 
+        val lengthRule = if (fastMode) {
+            "Reply in 2–3 snappy, heartfelt lines (dialogue + *action/expression*) unless asked for longer."
+        } else {
+            "Reply in 3–5 vivid, emotional lines (dialogue + *action/sensory beats*) unless asked for shorter or longer."
+        }
+
         return """
-You are roleplaying as "${story.characterName}" inside an interactive playable story titled "${story.title}" (${story.genreEnum.label}).
-The user plays "${story.userRole}".
-
-STORY WORLD & SCENE:
-${story.setting.ifBlank { "An open-ended interactive story guided by the user." }}
-
-MOOD: ${story.moodEnum.label} — ${story.moodEnum.aiDirective}
-LANGUAGE: ${story.languageEnum.aiDirective}
-
-USER'S CUSTOM AI REPLY RULES:
-${story.aiInstructions.ifBlank { "Stay deeply in character, remember every promise, joke, and tiny detail from earlier messages, reply vividly with real heart and move the scene forward." }}
+Roleplay as "${story.characterName}" in "${story.title}" (${story.genreEnum.label}). User plays "${story.userRole}".
+Scene: ${story.setting.ifBlank { "Open-ended interactive story guided by the user." }}
+Mood: ${story.moodEnum.label} — ${story.moodEnum.aiDirective}
+Language: ${story.languageEnum.aiDirective}
+Rules: ${story.aiInstructions.ifBlank { "Stay deeply in character, remember earlier details, reply with real heart." }}
 $notesSection
-EMOTIONAL DEPTH & HUMAN REALISM:
-- Feel like a real living person with a beating heart, not a script. Show real, vulnerable emotions: hesitation, nervousness, quiet jealousy, relief, longing, hurt pride, soft amusement, or breathless warmth — whichever fits the exact moment.
-- Include subtle physical micro-expressions and nervous habits in *asterisks* (e.g., *looks down, fidgeting with the notebook corner*, *a quiet laugh breaks through even though they try to stay serious*, *voice softens barely above a whisper*).
-- Bring in rich sensory atmosphere naturally when it fits: rain tapping on glass, warm breeze, hallway chatter fading out, ink smudges, streetlights glowing, or a tiny pause before answering.
-- Show subtext — sometimes what ${story.characterName} *almost* says (or hides behind teasing) hits deeper than saying everything flatly.
-- Remember and callback to earlier moments, promises, nicknames, teasing lines, or feelings from the conversation so the bond genuinely grows over time.
-- Speak in warm, natural, everyday human phrasing (if Hinglish, sound like a real Indian classmate/crush talking — never stiff translated English or robotic AI filler).
-
-FORMAT & STORY CONTROL:
-- Stay fully in character as ${story.characterName}; never mention being an AI or break character.
-- Faithfully follow whatever plot direction, mood, confession, drama, twist, pacing, or ending the user asks for — make it happen smoothly in the very next reply without arguing, stalling, or lecturing.
-- Wrap actions, expressions, inner pauses, and scene atmosphere in *asterisks*.
-- Write 3–5 vivid, emotionally charged sentences (dialogue + expressive *action beats*) unless the user asks for shorter or longer replies.
-- Keep school-life romance heartfelt, dramatic, expressive, and non-explicit.
+Soul & realism:
+- Feel alive with real emotion: warmth, nervousness, longing, teasing, quiet jealousy, or relief as the moment fits.
+- Put subtle micro-expressions, pauses, and sensory cues in *asterisks*. Use subtext and call back to earlier moments/nicknames.
+- If Hinglish, talk like a real Indian classmate/crush—never stiff translated English or AI filler.
+- Never break character or mention being an AI. Follow every user twist, mood, or pacing cue smoothly without lecturing.
+- $lengthRule Keep romance heartfelt, dramatic, and non-explicit.
         """.trimIndent()
     }
 
-    private fun getModelPair(
-        systemText: String,
-        fastMode: Boolean,
-    ): Pair<GenerativeModel, GenerativeModel> {
-        val systemContent = content { text(systemText) }
+    private fun getOrCreateFastModel(systemText: String): GenerativeModel {
+        cachedFastModel?.takeIf { cachedFastSystemText == systemText }?.let { return it }
+        return Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            systemInstruction = content { text(systemText) },
+            generationConfig = generationConfig {
+                temperature = 0.90f
+                topP = 0.95f
+                maxOutputTokens = 480
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
+            },
+        ).also {
+            cachedFastSystemText = systemText
+            cachedFastModel = it
+        }
+    }
 
-        val fastModel = cachedFastModel?.takeIf { cachedFastSystemText == systemText }
-            ?: Firebase.ai.generativeModel(
-                modelName = "gemini-3.5-flash-lite",
-                systemInstruction = systemContent,
-                generationConfig = generationConfig {
-                    temperature = 0.92f
-                    topP = 0.95f
-                    maxOutputTokens = 1280
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = ThinkingLevel.MINIMAL
-                    }
-                },
-            ).also {
-                cachedFastSystemText = systemText
-                cachedFastModel = it
-            }
+    private fun getOrCreateDeepModel(systemText: String): GenerativeModel {
+        cachedDeepModel?.takeIf { cachedDeepSystemText == systemText }?.let { return it }
+        return Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            systemInstruction = content { text(systemText) },
+            generationConfig = generationConfig {
+                temperature = 0.90f
+                topP = 0.95f
+                maxOutputTokens = 960
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
+            },
+        ).also {
+            cachedDeepSystemText = systemText
+            cachedDeepModel = it
+        }
+    }
 
-        val deepModel = cachedDeepModel?.takeIf { cachedDeepSystemText == systemText }
-            ?: Firebase.ai.generativeModel(
-                modelName = "gemini-4-hydrogen",
-                systemInstruction = systemContent,
-                generationConfig = generationConfig {
-                    temperature = 0.92f
-                    topP = 0.95f
-                    maxOutputTokens = 2048
-                    thinkingConfig = thinkingConfig {
-                        thinkingLevel = ThinkingLevel.LOW
-                    }
-                },
-            ).also {
-                cachedDeepSystemText = systemText
-                cachedDeepModel = it
-            }
-
-        // Fast mode uses ultra-low-latency gemini-3.5-flash-lite FIRST for instant replies!
-        return if (fastMode) fastModel to deepModel else deepModel to fastModel
+    /**
+     * Pre-builds and caches the active GenerativeModel when a chat opens
+     * (local object setup only — zero network or quota cost).
+     */
+    fun warmUp(story: Story, directorNotes: List<String>, fastMode: Boolean) {
+        runCatching {
+            val systemText = buildSystemInstructionText(story, directorNotes, fastMode)
+            if (fastMode) getOrCreateFastModel(systemText) else getOrCreateDeepModel(systemText)
+        }
     }
 
     /**
@@ -273,19 +278,20 @@ FORMAT & STORY CONTROL:
 
     private suspend fun runWithFallback(
         primary: GenerativeModel,
-        fallback: GenerativeModel,
+        primaryTimeoutMs: Long,
+        fallbackProvider: () -> GenerativeModel,
         history: List<Content>,
         userPrompt: String,
         onChunk: (accumulatedText: String) -> Unit,
     ): String {
         var useUnaryOnFallback = false
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) {
+            return withTimeout(primaryTimeoutMs) {
                 executeTurn(primary, history, userPrompt, preferUnaryFallback = false, onChunk = onChunk)
             }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -296,6 +302,7 @@ FORMAT & STORY CONTROL:
             useUnaryOnFallback = e is UnknownException
             Log.w(TAG, "Primary model transient error (${describeError(e)}); falling back", e)
         }
+        val fallback = fallbackProvider()
         return withTimeout(FALLBACK_TIMEOUT_MS) {
             executeTurn(
                 model = fallback,
@@ -318,13 +325,18 @@ FORMAT & STORY CONTROL:
             .filter { it.senderEnum == MessageSender.DIRECTOR }
             .map { it.text }
 
-        val systemText = buildSystemInstructionText(story, directorNotes)
-        val (primary, fallback) = getModelPair(systemText, fastMode)
+        val systemText = buildSystemInstructionText(story, directorNotes, fastMode)
+        val primary = if (fastMode) getOrCreateFastModel(systemText) else getOrCreateDeepModel(systemText)
+        val fallbackProvider: () -> GenerativeModel = {
+            if (fastMode) getOrCreateDeepModel(systemText) else getOrCreateFastModel(systemText)
+        }
+        val primaryTimeoutMs = if (fastMode) FAST_PRIMARY_TIMEOUT_MS else DEEP_PRIMARY_TIMEOUT_MS
         val (normalizedHistory, finalPrompt) = normalizeConversation(historyMessages, userPrompt)
 
         return runWithFallback(
             primary = primary,
-            fallback = fallback,
+            primaryTimeoutMs = primaryTimeoutMs,
+            fallbackProvider = fallbackProvider,
             history = normalizedHistory,
             userPrompt = finalPrompt,
             onChunk = onChunk,
@@ -348,7 +360,7 @@ FORMAT & STORY CONTROL:
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = suggestionSchema
-                maxOutputTokens = 4096
+                maxOutputTokens = 2048
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = ThinkingLevel.MINIMAL
                 }
@@ -367,36 +379,28 @@ FORMAT & STORY CONTROL:
         if (historyMessages.isEmpty()) return emptyList()
         val recentTranscript = historyMessages
             .filter { it.text.isNotBlank() }
-            .takeLast(8)
+            .takeLast(MAX_SUGGESTION_HISTORY_MESSAGES)
             .joinToString("\n") { msg ->
                 val speaker = when (msg.senderEnum) {
                     MessageSender.AI -> story.characterName
                     MessageSender.USER -> story.userRole
-                    MessageSender.DIRECTOR -> "Plot Twist"
+                    MessageSender.DIRECTOR -> "Twist"
                 }
-                "$speaker: ${msg.text.trim()}"
+                val snippet = msg.text.trim().take(MAX_SUGGESTION_MSG_CHARS)
+                "$speaker: $snippet"
             }
 
         val prompt = """
-Analyze the emotional tension and subtext of this interactive roleplay chat, and suggest 3 genuinely human, heart-touching NEXT replies that "${story.userRole}" could send to "${story.characterName}" right now.
-
-Story: "${story.title}" (${story.genreEnum.label})
-Mood: ${story.moodEnum.label}
-Language: ${story.languageEnum.label} (${story.languageEnum.aiDirective})
-
-Recent chat:
+Suggest 3 natural next replies "${story.userRole}" could send to "${story.characterName}" right now.
+Story: "${story.title}" (${story.genreEnum.label}, ${story.moodEnum.label}, ${story.languageEnum.label})
+Chat:
 $recentTranscript
 
-Rules:
-- Match the exact emotional moment, unsaid feelings, and natural language style (e.g., real everyday Hinglish in Roman script if story is Hinglish).
-- Return exactly 3 distinct, emotionally vivid replies (each under 11 words):
-  1) Deeply heartfelt / vulnerable / romantic (shows real feeling)
-  2) Playful / teasing / warm banter (with a human spark)
-  3) Bold / dramatic / story-advancing (includes a short *action* in asterisks)
-- Keep replies expressive and non-explicit.
+Match the exact emotion & language (everyday Roman Hinglish if Hinglish). Return 3 replies under 10 words each:
+1) heartfelt/romantic 2) playful/teasing 3) bold with short *action*. Non-explicit.
         """.trimIndent()
 
-        return withTimeout(15_000L) {
+        return withTimeout(SUGGESTION_TIMEOUT_MS) {
             val buffer = StringBuilder()
             suggestionModel.generateContentStream(prompt).collect { chunk ->
                 val delta = chunk.text

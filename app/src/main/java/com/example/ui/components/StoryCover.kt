@@ -13,6 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.painterResource
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
@@ -57,6 +58,7 @@ fun StoryCoverArt(
     contentDescription: String,
     modifier: Modifier = Modifier,
     showCenterIcon: Boolean = true,
+    sizePx: Int = 420,
 ) {
     val drawableRes: Int = when (coverKey) {
         CoverKey.ROYAL -> R.drawable.img_story_royal_1798104917483
@@ -75,12 +77,15 @@ fun StoryCoverArt(
     } else {
         null
     }
-    val request = remember(context, drawableRes) {
+    val request = remember(context, drawableRes, sizePx) {
         ImageRequest.Builder(context)
             .data(drawableRes)
-            .size(640)
+            .size(sizePx)
+            .allowRgb565(true)
             .crossfade(false)
             .precision(Precision.INEXACT)
+            .memoryCacheKey("cover_${drawableRes}_$sizePx")
+            .diskCachePolicy(CachePolicy.DISABLED)
             .build()
     }
     Box(modifier = modifier) {

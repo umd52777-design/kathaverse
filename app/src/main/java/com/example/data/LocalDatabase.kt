@@ -12,7 +12,9 @@ import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
+import java.util.Date
 
 @Entity(tableName = "stories")
 data class StoryEntity(
@@ -48,8 +50,8 @@ data class StoryEntity(
         lastMessagePreview = lastMessagePreview,
         messageCount = messageCount,
         pinned = pinned,
-        createdAtMs = createdAtMs,
-        updatedAtMs = updatedAtMs,
+        createdAt = Timestamp(Date(createdAtMs)),
+        updatedAt = Timestamp(Date(updatedAtMs)),
     )
 }
 
@@ -79,7 +81,7 @@ data class ChatMessageEntity(
         storyId = storyId,
         sender = sender,
         text = text,
-        createdAtMs = createdAtMs,
+        createdAt = Timestamp(Date(createdAtMs)),
     )
 }
 
@@ -96,6 +98,12 @@ interface StoryDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM stories WHERE id = :storyId)")
     suspend fun storyExists(storyId: String): Boolean
+
+    @Query("SELECT * FROM stories ORDER BY createdAtMs ASC")
+    suspend fun getAllStoriesOnce(): List<StoryEntity>
+
+    @Query("SELECT * FROM chat_messages WHERE storyId = :storyId ORDER BY createdAtMs ASC, id ASC")
+    suspend fun getMessagesOnce(storyId: String): List<ChatMessageEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertStory(story: StoryEntity)

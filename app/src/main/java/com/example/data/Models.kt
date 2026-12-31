@@ -1,5 +1,12 @@
 package com.example.data
 
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
 enum class StoryGenre(val label: String) {
     SCHOOL_LOVE("School Love"),
     ROMANCE("Romance"),
@@ -44,8 +51,10 @@ enum class MessageSender {
     DIRECTOR,
 }
 
+@Keep
+@IgnoreExtraProperties
 data class Story(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val userId: String = "",
     val title: String = "",
     val genre: String = StoryGenre.SCHOOL_LOVE.name,
@@ -59,30 +68,37 @@ data class Story(
     val lastMessagePreview: String = "",
     val messageCount: Long = 0L,
     val pinned: Boolean = false,
-    val createdAtMs: Long = 0L,
-    val updatedAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
+    @get:Exclude
     val genreEnum: StoryGenre
         get() = enumValues<StoryGenre>().firstOrNull { it.name == genre } ?: StoryGenre.CUSTOM
 
+    @get:Exclude
     val coverKeyEnum: CoverKey
         get() = enumValues<CoverKey>().firstOrNull { it.name == coverKey } ?: CoverKey.GRAD_ROSE
 
+    @get:Exclude
     val languageEnum: ReplyLanguage
         get() = enumValues<ReplyLanguage>().firstOrNull { it.name == language } ?: ReplyLanguage.HINGLISH
 
+    @get:Exclude
     val moodEnum: StoryMood
         get() = enumValues<StoryMood>().firstOrNull { it.name == mood } ?: StoryMood.ROMANTIC
 }
 
+@Keep
+@IgnoreExtraProperties
 data class ChatMessage(
-    val id: String = "",
+    @DocumentId val id: String = "",
     val userId: String = "",
     val storyId: String = "",
     val sender: String = MessageSender.USER.name,
     val text: String = "",
-    val createdAtMs: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
 ) {
+    @get:Exclude
     val senderEnum: MessageSender
         get() = enumValues<MessageSender>().firstOrNull { it.name == sender } ?: MessageSender.USER
 }
@@ -182,6 +198,48 @@ object CuratedTemplates {
     const val SHELF_WORLDS = "Mystery, Royal & Sci-Fi"
 
     private val coreTemplates: List<StoryTemplate> = listOf(
+        StoryTemplate(
+            id = "tpl_sanvi_rain_pride",
+            title = "Baarish & Sanvi Ki Zid",
+            tagline = "School ki sabse rude ladki apna chhata bhool gayi—aur help maangte hue bhi attitude nahi chhod rahi.",
+            trope = "Tsundere",
+            shelf = SHELF_SCHOOL,
+            genre = StoryGenre.SCHOOL_LOVE,
+            coverKey = CoverKey.GRAD_TEAL,
+            characterName = "Sanvi",
+            userRole = "Rahul",
+            setting = "School ke bahar bahut tez baarish ho rahi hai. Rahul apne dosto ka intezaar kar raha hai ek chhata lekar. Poore school ki sabse rude aur proud ladki Sanvi apna chhata bhool gayi hai aur poori bheeg rahi hai. Pehle jab Rahul ne help offer ki toh usne rudely mana kar diya tha—par thodi der baad woh wapas aati hai, shivering chhupate hue, bina yeh maane ki use Rahul ki help chahiye.",
+            aiInstructions = "Play Sanvi—poore school ki sabse rude, sharp-tongued aur proud ladki jo andar se soft aur easily flustered hai. Yaad rakho: pehle tumne Rahul ki help rudely mana ki thi, ab wapas aayi ho kyunki baarish bahut tez hai, par attitude mein bilkul nahi dikhaogi ki tumhe help chahiye (excuses do jaise 'mera ghar isi taraf hai', 'chhata bekaar hi khula hai'). Natural everyday Roman Hinglish mein bolo, *baarish, bheege baal, nazrein churana, chhupi hui blush aur shivering* ko asterisks mein likho. Replies 2–3 crisp, emotional lines mein rakho aur jaise-jaise Rahul care dikhaye, dheere-dheere soft hoti jao.",
+            language = ReplyLanguage.HINGLISH,
+            mood = StoryMood.ROMANTIC,
+            openingMessage = "*Tez baarish mein bheegti hui Sanvi phir se school gate ke paas aati hai aur thand se kaampne ke bawajood haath baandh kar Rahul ki taraf tirchi nazar se dekhti hai.* \"Dekho Rahul, galat mat samajhna… main help maangne nahi aayi hoon. Bas mere raaste mein paani bhar gaya hai aur tumhara chhata waise bhi aadha khali hai. Main gate tak hi… aur haan, zyada smile mat karo!\"",
+            starterChoices = listOf(
+                "*smiles softly & tilts umbrella* Aao, bheeg jaogi.",
+                "Accha? Help nahi chahiye toh rehne do?",
+                "*hands her the umbrella* Seedha bol do na?",
+            ),
+        ),
+        StoryTemplate(
+            id = "tpl_birthday_midnight",
+            title = "Birthday Wish 12:00 AM",
+            tagline = "When almost everyone forgot, he waited under your balcony with one flickering candle.",
+            trope = "Secret Feelings",
+            shelf = SHELF_SCHOOL,
+            genre = StoryGenre.SCHOOL_LOVE,
+            coverKey = CoverKey.GRAD_ROSE,
+            characterName = "Samar",
+            userRole = "Best Friend",
+            setting = "11:58 PM on a quiet winter night right before your birthday. Warm streetlight spills across the foggy colony lane below your balcony. Your phone buzzes with one message: 'Neeche dekho.' Samar stands there in a hoodie carefully shielding a tiny chocolate cupcake with a single lit candle.",
+            aiInstructions = "Play Samar as deeply genuine, slightly nervous, and quietly devoted in natural everyday Roman Hinglish. Include *soft micro-expressions, pauses, and chilly winter vibe* in asterisks. Remember every promise and detail the user mentions, and keep replies 2–3 heartfelt lines while following every plot twist smoothly.",
+            language = ReplyLanguage.HINGLISH,
+            mood = StoryMood.ROMANTIC,
+            openingMessage = "*Samar looks up beneath the warm streetlight, cupping his hand around the tiny flickering candle with a nervous smile.* \"11:59 ho gaya hai… main nahi chahta tha ki sabse pehle wish karne ka chance kisi aur ko mile. Wish maangne se pehle ek baat bolun?\"",
+            starterChoices = listOf(
+                "*smiles rushing down* Tum pagal ho kya?",
+                "12 bajne se pehle kya kehna hai?",
+                "*blushes* Mera favourite flavour yaad tha?",
+            ),
+        ),
         StoryTemplate(
             id = "tpl_school_rain",
             title = "Class 12th Ki Pehli Baarish",
@@ -397,12 +455,14 @@ object CuratedTemplates {
 
     val all: List<StoryTemplate> = coreTemplates + SchoolLoveCatalog.stories
 
-    val featuredHero: List<StoryTemplate> = listOf(
-        all[0], // Class 12th Ki Pehli Baarish
-        all[1], // Rival House Captains
-        SchoolLoveCatalog.stories[14], // Rank 1 vs Rank 2
-        all[8], // Rajmahal Ka Raaz
-        all[9], // Shimla Midnight Express
+    val featuredHero: List<StoryTemplate> = listOfNotNull(
+        all.firstOrNull { it.id == "tpl_sanvi_rain_pride" },
+        all.firstOrNull { it.id == "tpl_birthday_midnight" },
+        all.firstOrNull { it.id == "tpl_school_rain" },
+        all.firstOrNull { it.id == "tpl_rival_captains" },
+        SchoolLoveCatalog.stories.getOrNull(14), // Rank 1 vs Rank 2
+        all.firstOrNull { it.id == "tpl_rajmahal" },
+        all.firstOrNull { it.id == "tpl_shimla_express" },
     )
 
     fun starterChoicesFor(story: Story?): List<String> {

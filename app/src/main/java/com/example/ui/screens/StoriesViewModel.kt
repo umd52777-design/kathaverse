@@ -8,6 +8,7 @@ import com.example.data.StoryDraft
 import com.example.data.StoryGenre
 import com.example.data.StoryRepository
 import com.example.data.StoryTemplate
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,9 +33,13 @@ class StoriesViewModel(
     val storiesState: StateFlow<StoriesUiState> = repository.observeStories(currentUserId)
         .map<List<Story>, StoriesUiState> { StoriesUiState.Success(it) }
         .catch { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Error observing stories", error)
-            emit(StoriesUiState.Error(error.message ?: "Unable to load stories."))
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing stories", rootError)
+            emit(StoriesUiState.Error(rootError.message ?: "Unable to load cloud stories."))
         }
         .stateIn(
             scope = viewModelScope,

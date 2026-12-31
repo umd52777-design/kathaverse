@@ -143,18 +143,22 @@ fun ChatScreen(
     val roleplay = LocalRoleplayPalette.current
 
     val hideKeyboard = {
-        focusManager.clearFocus(force = true)
-        keyboardController?.hide()
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
+        runCatching {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
+        }
         Unit
     }
 
     // Start chat with keyboard closed; it opens when user taps the message box and closes right after sending
     DisposableEffect(context, hostView) {
-        keyboardController?.hide()
-        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
+        runCatching {
+            keyboardController?.hide()
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.hideSoftInputFromWindow(hostView.windowToken, 0)
+        }
         val window = context.findActivity()?.window
         val prevSoftInputMode = window?.attributes?.softInputMode
         runCatching {
@@ -189,6 +193,13 @@ fun ChatScreen(
         CuratedTemplates.starterChoicesFor(story)
     }
     val activeSuggestions = if (smartSuggestions.isNotEmpty()) smartSuggestions else starterChoices
+
+    // Pre-build active chat model locally when story opens or speed mode changes (zero network cost)
+    LaunchedEffect(story?.id, fastMode) {
+        if (story != null) {
+            viewModel.warmUpModel()
+        }
+    }
 
     // Analyze recent chat whenever a new AI message arrives or chat opens
     LaunchedEffect(story?.id, savedMessages.lastOrNull()?.id, isGenerating) {
@@ -333,6 +344,7 @@ fun ChatScreen(
                                 genre = s.genreEnum,
                                 contentDescription = s.characterName,
                                 showCenterIcon = false,
+                                sizePx = 160,
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(CircleShape),
@@ -560,8 +572,10 @@ fun ChatScreen(
                                             showRegenerate = isLastAi && !isGenerating,
                                             onRegenerate = viewModel::regenerateLastAiReply,
                                             onCopy = {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                                clipboard.setPrimaryClip(ClipData.newPlainText("Roleplay line", msg.text))
+                                                runCatching {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                    clipboard?.setPrimaryClip(ClipData.newPlainText("Roleplay line", msg.text))
+                                                }
                                             },
                                         )
                                     }

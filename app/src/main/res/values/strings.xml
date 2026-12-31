@@ -9,4 +9,7 @@
     <string name="empty_stories_title">No stories yet</string>
     <string name="empty_stories_hint">Create your own roleplay world or pick a curated starter story from Templates.</string>
     <string name="director_controls">Director Controls</string>
+    <string name="auth_subtitle">Ek baar Google se sign in karo — tumhari saari stories aur chats hamesha cloud mein safe aur synced rahengi.</string>
+    <string name="sign_in_google">Sign in with Google</string>
+    <string name="sign_out">Sign out</string>
 </resources>

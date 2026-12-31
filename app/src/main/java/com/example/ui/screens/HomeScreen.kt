@@ -109,6 +109,9 @@ import com.example.data.StoryTemplate
 import com.example.data.ThemeMode
 import com.example.data.ThemePreferences
 import com.example.ui.components.StoryCoverArt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 private val HeroScrimBrush = Brush.verticalGradient(
     colors = listOf(
@@ -137,11 +140,15 @@ private enum class HomeTab(val label: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
+    currentUserId: String,
+    userEmail: String?,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onSignOut: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val uid = StoryRepository.LOCAL_USER_ID
+    val uid = currentUserId
+    val context = LocalContext.current
     val storiesViewModel: StoriesViewModel = viewModel(
         key = "stories_$uid",
         factory = viewModelFactory {
@@ -158,8 +165,17 @@ fun HomeScreen(
     val actionError by storiesViewModel.actionError.collectAsStateWithLifecycle()
     val isBusy by storiesViewModel.isBusy.collectAsStateWithLifecycle()
 
-    val context = LocalContext.current
     val sessionPrefs = remember(context) { ThemePreferences(context) }
+
+    // Defer one-time local Room -> Firestore migration past initial frame on IO dispatcher.
+    LaunchedEffect(uid) {
+        if (uid.isNotBlank()) {
+            delay(1_200L)
+            withContext(Dispatchers.IO) {
+                StoryRepository(context).migrateLocalRoomChatsOnce(context)
+            }
+        }
+    }
 
     var currentTab by rememberSaveable { mutableStateOf(HomeTab.DISCOVER) }
     var activeStoryId by rememberSaveable(uid) {
@@ -314,8 +330,9 @@ fun HomeScreen(
         val isExpanded = maxWidth >= 720.dp
         val isLargeScreen = maxWidth >= 1040.dp
 
-        if (!isExpanded && activeStoryId != null) {
-            val chatStoryId = activeStoryId!!
+        val compactChatId = activeStoryId
+        if (!isExpanded && compactChatId != null) {
+            val chatStoryId = compactChatId
             val chatVm: ChatViewModel = viewModel(
                 key = "chat_${uid}_$chatStoryId",
                 factory = viewModelFactory {
@@ -389,9 +406,11 @@ fun HomeScreen(
                 )
 
                 HomeTab.PROFILE -> ProfileTabContent(
+                    userEmail = userEmail,
                     storyCount = allStories.size,
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange,
+                    onSignOut = onSignOut,
                 )
             }
         }
@@ -783,6 +802,7 @@ private fun DiscoverCatalogContent(
                                             genre = story.genreEnum,
                                             contentDescription = story.characterName,
                                             showCenterIcon = false,
+                                            sizePx = 160,
                                             modifier = Modifier.fillMaxSize(),
                                         )
                                     }
@@ -913,6 +933,7 @@ private fun FeaturedHeroCard(
                 genre = template.genre,
                 contentDescription = template.title,
                 showCenterIcon = false,
+                sizePx = 640,
                 modifier = Modifier.fillMaxSize(),
             )
             Box(
@@ -1497,9 +1518,11 @@ private fun StoryRowCard(
 
 @Composable
 private fun ProfileTabContent(
+    userEmail: String?,
     storyCount: Int,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onSignOut: () -> Unit,
 ) {
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -1518,40 +1541,53 @@ private fun ProfileTabContent(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = CircleShape,
-                        modifier = Modifier.size(56.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = CircleShape,
+                            modifier = Modifier.size(56.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = (userEmail?.firstOrNull()?.uppercaseChar() ?: 'K').toString(),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "K",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                text = "Cloud Sync Active",
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                text = userEmail?.takeIf { it.isNotBlank() } ?: "Google account connected",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "$storyCount synced stories • Auto-backup on",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        Text(
-                            text = "Storyteller",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Text(
-                            text = "Saved locally on this device • No sign-in required",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "$storyCount saved stories",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
+                    if (!userEmail.isNullOrBlank()) {
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("sign_out_button"),
+                        ) {
+                            Text(stringResource(R.string.sign_out))
+                        }
                     }
                 }
             }

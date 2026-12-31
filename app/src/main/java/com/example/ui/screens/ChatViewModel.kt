@@ -10,6 +10,7 @@ import com.example.data.RoleplayAiService
 import com.example.data.Story
 import com.example.data.StoryDraft
 import com.example.data.StoryRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
@@ -45,9 +46,13 @@ class ChatViewModel(
 
     val storyState: StateFlow<Story?> = repository.observeStory(currentUserId, storyId)
         .catch { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Error observing story $storyId", error)
-            _errorMessage.value = error.message ?: "Could not load story details."
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing story $storyId", rootError)
+            _errorMessage.value = rootError.message ?: "Could not load story details."
             emit(initialStory)
         }
         .stateIn(
@@ -59,9 +64,13 @@ class ChatViewModel(
     val messagesState: StateFlow<MessagesUiState> = repository.observeMessages(currentUserId, storyId)
         .map<List<ChatMessage>, MessagesUiState> { MessagesUiState.Success(it) }
         .catch { error ->
-            if (error is CancellationException) throw error
-            Log.w(TAG, "Error observing messages for $storyId", error)
-            emit(MessagesUiState.Error(error.message ?: "Unable to load chat history."))
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val rootError = firestoreError ?: error
+            Log.w(TAG, "Error observing messages for $storyId", rootError)
+            emit(MessagesUiState.Error(rootError.message ?: "Unable to load chat history."))
         }
         .stateIn(
             scope = viewModelScope,
@@ -110,9 +119,18 @@ class ChatViewModel(
         _errorMessage.value = null
     }
 
+    fun warmUpModel() {
+        val story = storyState.value ?: return
+        val messages = (messagesState.value as? MessagesUiState.Success)?.messages.orEmpty()
+        val directorNotes = messages
+            .filter { it.senderEnum == MessageSender.DIRECTOR }
+            .map { it.text }
+        aiService.warmUp(story, directorNotes, _fastMode.value)
+    }
+
     /**
      * Automatically triggers smart reply analysis once per new AI message
-     * without blocking chat rendering or user input.
+     * after a short quiet window so it never competes with rapid follow-up sends.
      */
     fun onMessagesUpdated(messages: List<ChatMessage>) {
         if (messages.isEmpty() || _isGenerating.value) return
@@ -121,20 +139,23 @@ class ChatViewModel(
         val marker = lastMsg.id.ifBlank { "${messages.size}_${lastMsg.text.hashCode()}" }
         if (marker == lastAnalyzedMessageId) return
         lastAnalyzedMessageId = marker
-        fetchSmartSuggestions(messages)
+        fetchSmartSuggestions(messages, immediate = false)
     }
 
     fun refreshSuggestions() {
         val messages = (messagesState.value as? MessagesUiState.Success)?.messages.orEmpty()
         if (messages.isEmpty()) return
-        fetchSmartSuggestions(messages)
+        fetchSmartSuggestions(messages, immediate = true)
     }
 
-    private fun fetchSmartSuggestions(messages: List<ChatMessage>) {
+    private fun fetchSmartSuggestions(messages: List<ChatMessage>, immediate: Boolean) {
         val story = storyState.value ?: return
         suggestionJob?.cancel()
         suggestionJob = viewModelScope.launch {
-            delay(400L)
+            if (!immediate) {
+                delay(AUTO_SUGGESTION_DELAY_MS)
+                if (_isGenerating.value) return@launch
+            }
             _isLoadingSuggestions.value = true
             try {
                 val results = aiService.suggestNextReplies(story, messages)
@@ -253,7 +274,7 @@ class ChatViewModel(
                 fastMode = _fastMode.value,
             ) { partial ->
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastEmit >= STREAM_THROTTLE_MS) {
+                if (lastEmit == 0L || now - lastEmit >= STREAM_THROTTLE_MS) {
                     lastEmit = now
                     _streamingText.value = partial
                 }
@@ -333,7 +354,7 @@ class ChatViewModel(
                 fastMode = _fastMode.value,
                 onChunk = { accumulated ->
                     val now = SystemClock.elapsedRealtime()
-                    if (now - lastEmit >= STREAM_THROTTLE_MS) {
+                    if (lastEmit == 0L || now - lastEmit >= STREAM_THROTTLE_MS) {
                         lastEmit = now
                         _streamingText.value = accumulated
                     }
@@ -422,6 +443,7 @@ class ChatViewModel(
 
     private companion object {
         const val TAG = "ChatViewModel"
-        const val STREAM_THROTTLE_MS = 40L
+        const val STREAM_THROTTLE_MS = 24L
+        const val AUTO_SUGGESTION_DELAY_MS = 1_400L
     }
 }
